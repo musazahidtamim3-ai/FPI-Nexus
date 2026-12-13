@@ -1,0 +1,36 @@
+@import "tailwindcss";
+@plugin "./hero.ts";
+@source "../../node_modules/@heroui/theme/dist/**/*.{js,ts,jsx,tsx}";
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-sora), ui-sans-serif, system-ui, sans-serif;
+  --color-admin: #2563eb;
+  --color-teacher: #0d9488;
+  --color-student: #7c3aed;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+    background-color: #ffffff;
+    color: #0f172a;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-sora), ui-sans-serif, system-ui, sans-serif;
+  }
+}
+
+.bg-nexus-hero {
+  background-color: #ffffff;
+  background-image:
+    radial-gradient(60rem 30rem at 50% -10%, rgba(37, 99, 235, 0.08), transparent 70%),
+    linear-gradient(180deg, rgba(239, 246, 255, 0.55) 0%, #ffffff 38%);
+}
