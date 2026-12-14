@@ -53,7 +53,8 @@ const subjectSchema = z.object({
   description: z.string().trim().max(500).optional(),
 });
 
-type SubjectFormValues = z.infer<typeof subjectSchema>;
+type SubjectFormInput = z.input<typeof subjectSchema>;
+type SubjectFormValues = z.output<typeof subjectSchema>;
 
 export default function AdminSubjectsPage() {
   const queryClient = useQueryClient();
@@ -99,7 +100,7 @@ export default function AdminSubjectsPage() {
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<SubjectFormValues>({
+  } = useForm<SubjectFormInput, unknown, SubjectFormValues>({
     resolver: zodResolver(subjectSchema),
     defaultValues: {
       name: "",
@@ -110,12 +111,6 @@ export default function AdminSubjectsPage() {
       description: "",
     },
   });
-
-  useEffect(() => {
-    if (!isModalOpen) {
-      setFormError(null);
-    }
-  }, [isModalOpen]);
 
   const saveMutation = useMutation({
     mutationFn: (values: SubjectFormValues) => {
@@ -199,8 +194,7 @@ export default function AdminSubjectsPage() {
     saveMutation.mutate(vals);
   };
 
-  const onInvalidSubmit = (formErrors: FieldErrors<SubjectFormValues>) => {
-    const firstError = Object.values(formErrors).find(
+  const onInvalidSubmit = (formErrors: FieldErrors<SubjectFormInput>) => {    const firstError = Object.values(formErrors).find(
       (item) => item && typeof item === "object" && "message" in item
     );
     const msg =

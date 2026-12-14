@@ -63,7 +63,8 @@ const routineSchema = z
     path: ["endTime"],
   });
 
-type RoutineFormValues = z.infer<typeof routineSchema>;
+type RoutineFormInput = z.input<typeof routineSchema>;
+type RoutineFormValues = z.output<typeof routineSchema>;
 
 export default function AdminRoutinesPage() {
   const queryClient = useQueryClient();
@@ -130,7 +131,7 @@ export default function AdminRoutinesPage() {
     watch,
     setValue,
     formState: { errors },
-  } = useForm<RoutineFormValues>({
+  } = useForm<RoutineFormInput, unknown, RoutineFormValues>({
     resolver: zodResolver(routineSchema),
     defaultValues: {
       department: "",
@@ -178,7 +179,6 @@ export default function AdminRoutinesPage() {
     });
   }, [allSubjects, watchedDept, watchedSem]);
 
-  // Department বা Semester বদলালে current subject যদি filteredSubjects-এ না থাকে তবে ক্লিয়ার করুন
   useEffect(() => {
     if (!isModalOpen || !watchedSubject) return;
     const stillValid = filteredSubjects.some((s) => s._id === watchedSubject);
@@ -277,7 +277,7 @@ export default function AdminRoutinesPage() {
     saveMutation.mutate(vals);
   };
 
-  const onInvalidSubmit = (formErrors: FieldErrors<RoutineFormValues>) => {
+  const onInvalidSubmit = (formErrors: FieldErrors<RoutineFormInput>) => {
     const firstError = Object.values(formErrors).find(
       (item) => item && typeof item === "object" && "message" in item
     );

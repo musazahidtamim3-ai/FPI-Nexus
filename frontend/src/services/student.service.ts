@@ -75,19 +75,6 @@ export interface StudentResult {
      };
 }
 
-export interface StudentNotice {
-     _id: string;
-     title: string;
-     content: string;
-     targetRoles: string[];
-     semester?: number;
-     isPublished: boolean;
-     publishedAt?: string;
-     expiresAt?: string;
-     department?: { name?: string; code?: string };
-     academicSession?: { name?: string };
-}
-
 export interface StudentRoutine {
      _id: string;
      dayOfWeek: string;
@@ -143,7 +130,13 @@ export interface StudentNotice {
      _id: string;
      title: string;
      content?: string;
+     targetRoles: string[];
+     semester?: number;
+     isPublished: boolean;
      publishedAt?: string;
+     expiresAt?: string;
+     department?: { name?: string; code?: string };
+     academicSession?: { name?: string };
 }
 
 export interface StudentOverview {

@@ -74,9 +74,14 @@ const editStudentSchema = createStudentSchema
     password: z.string().optional(),
   });
 
-type CreateStudentFormValues = z.infer<typeof createStudentSchema>;
-type EditStudentFormValues = z.infer<typeof editStudentSchema>;
-type StudentFormValues = CreateStudentFormValues | EditStudentFormValues;
+const studentFormSchema = z.union([
+  createStudentSchema,
+  editStudentSchema,
+]);
+
+type CreateStudentFormValues = z.output<typeof createStudentSchema>;
+type StudentFormInput = z.input<typeof studentFormSchema>;
+type StudentFormValues = z.output<typeof studentFormSchema>;
 
 export default function AdminStudentsPage() {
   const queryClient = useQueryClient();
@@ -131,8 +136,8 @@ export default function AdminStudentsPage() {
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm<StudentFormValues>({
-    resolver: zodResolver(editing ? editStudentSchema : createStudentSchema),
+  } = useForm<StudentFormInput, unknown, StudentFormValues>({
+    resolver: zodResolver(studentFormSchema),
     defaultValues: {
       fullName: "",
       email: "",
@@ -254,7 +259,7 @@ export default function AdminStudentsPage() {
     saveMutation.mutate(vals);
   };
 
-  const onInvalidSubmit = (formErrors: FieldErrors<StudentFormValues>) => {
+  const onInvalidSubmit = (formErrors: FieldErrors<StudentFormInput>) => {
     const firstError = Object.values(formErrors).find(
       (item) => item && typeof item === "object" && "message" in item
     );
