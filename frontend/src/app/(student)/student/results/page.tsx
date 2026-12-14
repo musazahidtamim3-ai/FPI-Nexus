@@ -55,7 +55,7 @@ export default function StudentResultsPage() {
                     </p>
                </div>
 
-               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+               <div className="grid gap-4 grid-cols-2 lg:grid-cols-4">
                     <div className="rounded-2xl border border-violet-100 bg-violet-50 p-5">
                          <p className="text-sm text-slate-600">Published Results</p>
                          <p className="mt-3 text-3xl font-bold text-slate-900">

@@ -50,7 +50,7 @@ export default function StudentAttendancePage() {
                     <p className="mt-1 text-sm text-slate-500">Track your daily class attendance.</p>
                </div>
 
-               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+               <div className="grid gap-4 grid-cols-2 xl:grid-cols-4">
                     {[
                          { label: "Attendance Rate", value: `${rate}%`, icon: CalendarDays, color: "text-violet-600 bg-violet-50" },
                          { label: "Present", value: present, icon: CheckCircle2, color: "text-emerald-600 bg-emerald-50" },

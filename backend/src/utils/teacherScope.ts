@@ -1,9 +1,10 @@
+
 import {
   ITeacher,
-  ITeacherAssignment,
+  IRoutine,
   Student,
   Teacher,
-  TeacherAssignment,
+  Routine,
 } from "../models";
 import { Semester } from "../models/common";
 import {
@@ -16,12 +17,15 @@ export const resolveAuthenticatedTeacher = async (
   userId: string
 ): Promise<ITeacher> => {
   const teacher = await Teacher.findOne({ user: userId });
+
   if (!teacher) {
     throw new NotFoundError("Teacher profile not found for this account");
   }
+
   if (!teacher.isActive) {
     throw new ForbiddenError("Your teacher profile has been deactivated");
   }
+
   return teacher;
 };
 
@@ -29,7 +33,7 @@ export const ensureTeacherAssignedToSubject = async (
   teacherId: string,
   subjectId: string,
   academicSessionId?: string
-): Promise<ITeacherAssignment> => {
+): Promise<IRoutine> => {
   const filter: Record<string, unknown> = {
     teacher: teacherId,
     subject: subjectId,
@@ -40,7 +44,8 @@ export const ensureTeacherAssignedToSubject = async (
     filter.academicSession = academicSessionId;
   }
 
-  const assignment = await TeacherAssignment.findOne(filter);
+  const assignment = await Routine.findOne(filter);
+
   if (!assignment) {
     throw new ForbiddenError(
       "Access denied: you are not assigned to this subject"
@@ -53,15 +58,17 @@ export const ensureTeacherAssignedToSubject = async (
 export const getTeacherActiveAssignments = async (
   teacherId: string,
   academicSessionId?: string
-): Promise<ITeacherAssignment[]> => {
+): Promise<IRoutine[]> => {
   const filter: Record<string, unknown> = {
     teacher: teacherId,
     isActive: true,
   };
+
   if (academicSessionId) {
     filter.academicSession = academicSessionId;
   }
-  return TeacherAssignment.find(filter);
+
+  return Routine.find(filter);
 };
 
 export const validateStudentsCohortMembership = async (
@@ -73,6 +80,7 @@ export const validateStudentsCohortMembership = async (
   }
 ) => {
   const uniqueIds = Array.from(new Set(studentIds));
+
   const students = await Student.find({
     _id: { $in: uniqueIds },
   }).select("studentId department academicSession semester isActive");
@@ -87,6 +95,7 @@ export const validateStudentsCohortMembership = async (
         `Student ${student.studentId} is deactivated and cannot be included`
       );
     }
+
     if (
       student.department.toString() !== cohort.departmentId ||
       student.academicSession.toString() !== cohort.academicSessionId ||

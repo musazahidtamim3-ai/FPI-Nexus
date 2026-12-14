@@ -1,18 +1,27 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Button, Input, Select, SelectItem } from "@heroui/react";
+import {
+  Button,
+  Input,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+  Select,
+  SelectItem,
+} from "@heroui/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Edit3, Plus, Power } from "lucide-react";
-import { useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { useEffect, useMemo, useState } from "react";
+import { Controller, FieldErrors, useForm } from "react-hook-form";
 import { z } from "zod";
 import {
   ConfirmDialog,
   DataTable,
   DataTableColumn,
   FormGrid,
-  FormModal,
   PageHeader,
   SearchFilterBar,
   StatusBadge,
@@ -20,12 +29,22 @@ import {
 import { ApiClientError } from "@/lib/api";
 import {
   DAYS_OF_WEEK_OPTIONS,
-  SEMESTER_OPTIONS,
   STATUS_FILTER_OPTIONS,
 } from "@/lib/constants";
 import { notify } from "@/lib/toast";
 import { adminApi } from "@/services/admin.service";
 import { RoutineRecord } from "@/types/admin";
+
+const SEMESTER_8_OPTIONS = [
+  { label: "1st Semester", value: "1" },
+  { label: "2nd Semester", value: "2" },
+  { label: "3rd Semester", value: "3" },
+  { label: "4th Semester", value: "4" },
+  { label: "5th Semester", value: "5" },
+  { label: "6th Semester", value: "6" },
+  { label: "7th Semester", value: "7" },
+  { label: "8th Semester", value: "8" },
+];
 
 const routineSchema = z
   .object({
@@ -68,9 +87,13 @@ export default function AdminRoutinesPage() {
     queryKey: ["admin", "sessions", "options"],
     queryFn: () => adminApi.listSessions({ page: 1, limit: 100 }),
   });
-  const { data: subjectData } = useQuery({
+  const {
+    data: subjectData,
+    isLoading: isSubjectsLoading,
+    isError: isSubjectsError,
+  } = useQuery({
     queryKey: ["admin", "subjects", "options"],
-    queryFn: () => adminApi.listSubjects({ page: 1, limit: 100, isActive: "true" }),
+    queryFn: () => adminApi.listSubjects({ page: 1, limit: 100 }),
   });
   const { data: teacherData } = useQuery({
     queryKey: ["admin", "teachers", "options"],
@@ -105,8 +128,9 @@ export default function AdminRoutinesPage() {
     handleSubmit,
     reset,
     watch,
+    setValue,
     formState: { errors },
-  } = useForm({
+  } = useForm<RoutineFormValues>({
     resolver: zodResolver(routineSchema),
     defaultValues: {
       department: "",
@@ -121,37 +145,72 @@ export default function AdminRoutinesPage() {
     },
   });
 
+  useEffect(() => {
+    if (!isModalOpen) {
+      setFormError(null);
+    }
+  }, [isModalOpen]);
+
   const watchedDept = watch("department");
   const watchedSem = Number(watch("semester"));
+  const watchedSubject = watch("subject");
 
   const departments = deptData?.data ?? [];
   const activeDepartments = departments.filter((d) => d.isActive);
   const sessions = sessionData?.data ?? [];
   const activeSessions = sessions.filter((s) => s.isActive);
-  const currentSession = activeSessions.find((s) => s.isCurrent) ?? activeSessions[0];
-  const allSubjects = subjectData?.data ?? [];
-  const filteredSubjects = allSubjects.filter(
-    (s) =>
-      (!watchedDept || s.department?._id === watchedDept) &&
-      (!watchedSem || s.semester === watchedSem)
+  const currentSession =
+    activeSessions.find((s) => s.isCurrent) ?? activeSessions[0];
+
+  const allSubjects = useMemo(
+    () => (subjectData?.data ?? []).filter((s) => s.isActive !== false),
+    [subjectData?.data]
   );
+
+  const filteredSubjects = useMemo(() => {
+    return allSubjects.filter((s) => {
+      const deptId =
+        typeof s.department === "string" ? s.department : s.department?._id;
+      const matchesDept = !watchedDept || deptId === watchedDept;
+      const matchesSem =
+        !watchedSem || Number.isNaN(watchedSem) || Number(s.semester) === watchedSem;
+      return matchesDept && matchesSem;
+    });
+  }, [allSubjects, watchedDept, watchedSem]);
+
+  // Department বা Semester বদলালে current subject যদি filteredSubjects-এ না থাকে তবে ক্লিয়ার করুন
+  useEffect(() => {
+    if (!isModalOpen || !watchedSubject) return;
+    const stillValid = filteredSubjects.some((s) => s._id === watchedSubject);
+    if (!stillValid) {
+      setValue("subject", "");
+    }
+  }, [filteredSubjects, isModalOpen, setValue, watchedSubject]);
+
   const teachers = teacherData?.data ?? [];
 
   const saveMutation = useMutation({
-    mutationFn: (values: RoutineFormValues) =>
-      editing
-        ? adminApi.updateRoutine(editing._id, values)
-        : adminApi.createRoutine(values),
+    mutationFn: (values: RoutineFormValues) => {
+      const payload = {
+        ...values,
+        semester: Number(values.semester),
+      };
+      return editing
+        ? adminApi.updateRoutine(editing._id, payload)
+        : adminApi.createRoutine(payload);
+    },
     onSuccess: () => {
       notify.success(editing ? "Routine updated" : "Routine slot created");
       setIsModalOpen(false);
       setEditing(null);
+      setFormError(null);
       void queryClient.invalidateQueries({ queryKey: ["admin", "routines"] });
     },
     onError: (err) => {
-      setFormError(
-        err instanceof ApiClientError ? err.message : "Failed to save routine"
-      );
+      const message =
+        err instanceof ApiClientError ? err.message : "Failed to save routine";
+      setFormError(message);
+      notify.error("Save failed", message);
     },
   });
 
@@ -177,9 +236,11 @@ export default function AdminRoutinesPage() {
     setEditing(null);
     setFormError(null);
     const defaultDept = activeDepartments[0]?._id ?? "";
-    const firstSub = allSubjects.find(
-      (s) => s.department?._id === defaultDept && s.semester === 1
-    );
+    const firstSub = allSubjects.find((s) => {
+      const deptId =
+        typeof s.department === "string" ? s.department : s.department?._id;
+      return deptId === defaultDept && Number(s.semester) === 1;
+    });
     reset({
       department: defaultDept,
       academicSession: currentSession?._id ?? "",
@@ -209,6 +270,22 @@ export default function AdminRoutinesPage() {
       room: item.room,
     });
     setIsModalOpen(true);
+  };
+
+  const onValidSubmit = (vals: RoutineFormValues) => {
+    setFormError(null);
+    saveMutation.mutate(vals);
+  };
+
+  const onInvalidSubmit = (formErrors: FieldErrors<RoutineFormValues>) => {
+    const firstError = Object.values(formErrors).find(
+      (item) => item && typeof item === "object" && "message" in item
+    );
+    const msg =
+      firstError && typeof firstError.message === "string"
+        ? firstError.message
+        : "Please check all required fields before submitting.";
+    setFormError(msg);
   };
 
   const columns: DataTableColumn<RoutineRecord>[] = [
@@ -291,7 +368,7 @@ export default function AdminRoutinesPage() {
   ];
 
   return (
-    <section className="space-y-6">
+    <section className="w-full max-w-full space-y-6 overflow-x-hidden">
       <PageHeader
         role="admin"
         title="Class Routine"
@@ -329,7 +406,7 @@ export default function AdminRoutinesPage() {
             key: "semester",
             label: "Semester",
             value: semesterFilter,
-            options: SEMESTER_OPTIONS,
+            options: SEMESTER_8_OPTIONS,
             onChange: (val) => {
               setSemesterFilter(val);
               setPage(1);
@@ -380,215 +457,311 @@ export default function AdminRoutinesPage() {
         pagination={
           data?.meta
             ? {
-                page: data.meta.page,
-                totalPages: data.meta.totalPages,
-                total: data.meta.total,
-                onPageChange: setPage,
-              }
+              page: data.meta.page,
+              totalPages: data.meta.totalPages,
+              total: data.meta.total,
+              onPageChange: setPage,
+            }
             : undefined
         }
       />
 
-      <FormModal
+      <Modal
         isOpen={isModalOpen}
         onOpenChange={setIsModalOpen}
         size="xl"
-        title={editing ? "Update Routine Slot" : "Create Routine Slot"}
-        description="Backend checks overlapping class, teacher, and room conflicts automatically."
-        onSubmit={handleSubmit((vals) => {
-          setFormError(null);
-          saveMutation.mutate(vals as RoutineFormValues);
-        })}
-        submitLabel={editing ? "Update Slot" : "Create Slot"}
-        isSubmitting={saveMutation.isPending}
-        errorMessage={formError}
+        placement="center"
+        scrollBehavior="inside"
       >
-        <FormGrid>
-          <Controller
-            name="department"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Department"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-                isInvalid={Boolean(errors.department)}
-                errorMessage={errors.department?.message}
-              >
-                {activeDepartments.map((d) => (
-                  <SelectItem key={d._id}>
-                    {d.code} — {d.name}
-                  </SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-          <Controller
-            name="academicSession"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Academic Session"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-                isInvalid={Boolean(errors.academicSession)}
-                errorMessage={errors.academicSession?.message}
-              >
-                {activeSessions.map((s) => (
-                  <SelectItem key={s._id}>{s.name}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-        </FormGrid>
+        <ModalContent className="max-h-[90vh]">
+          {(onClose) => (
+            <form
+              onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
+              className="flex max-h-[90vh] flex-col overflow-hidden"
+              noValidate
+            >
+              <ModalHeader className="flex flex-col gap-1 border-b border-slate-100">
+                <h2 className="font-heading text-lg font-semibold text-slate-900">
+                  {editing ? "Update Routine Slot" : "Create Routine Slot"}
+                </h2>
+                <p className="text-xs font-normal text-slate-500">
+                  Backend checks overlapping class, teacher, and room conflicts automatically.
+                </p>
+              </ModalHeader>
 
-        <FormGrid>
-          <Controller
-            name="semester"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Semester"
-                variant="bordered"
-                selectedKeys={field.value ? [String(field.value)] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? Number(first) : 1);
-                }}
-                isInvalid={Boolean(errors.semester)}
-                errorMessage={errors.semester?.message}
-              >
-                {SEMESTER_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value}>{opt.label}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-          <Controller
-            name="subject"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Subject"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-                isInvalid={Boolean(errors.subject)}
-                errorMessage={errors.subject?.message}
-              >
-                {filteredSubjects.map((s) => (
-                  <SelectItem key={s._id}>
-                    {s.code} — {s.name}
-                  </SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-        </FormGrid>
+              <ModalBody className="space-y-3.5 overflow-y-auto py-4">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                  >
+                    {formError}
+                  </div>
+                )}
 
-        <FormGrid>
-          <Controller
-            name="teacher"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Teacher"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-                isInvalid={Boolean(errors.teacher)}
-                errorMessage={errors.teacher?.message}
-              >
-                {teachers.map((t) => (
-                  <SelectItem key={t._id}>
-                    {t.user?.fullName} ({t.department?.code})
-                  </SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-          <Controller
-            name="dayOfWeek"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Day of Week"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "Sunday");
-                }}
-                isInvalid={Boolean(errors.dayOfWeek)}
-                errorMessage={errors.dayOfWeek?.message}
-              >
-                {DAYS_OF_WEEK_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value}>{opt.label}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-        </FormGrid>
+                <FormGrid className="gap-3">
+                  <Controller
+                    name="department"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Department"
+                        placeholder="Select department"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                        isInvalid={Boolean(errors.department)}
+                        errorMessage={errors.department?.message}
+                      >
+                        {activeDepartments.map((d) => (
+                          <SelectItem
+                            key={d._id}
+                            textValue={`${d.code} — ${d.name}`}
+                          >
+                            {d.code} — {d.name}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                  <Controller
+                    name="academicSession"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Academic Session"
+                        placeholder="Select session"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                        isInvalid={Boolean(errors.academicSession)}
+                        errorMessage={errors.academicSession?.message}
+                      >
+                        {activeSessions.map((s) => (
+                          <SelectItem key={s._id} textValue={s.name}>
+                            {s.name}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                </FormGrid>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Controller
-            name="startTime"
-            control={control}
-            render={({ field }) => (
-              <Input
-                {...field}
-                type="time"
-                label="Start Time"
-                variant="bordered"
-                isInvalid={Boolean(errors.startTime)}
-                errorMessage={errors.startTime?.message}
-              />
-            )}
-          />
-          <Controller
-            name="endTime"
-            control={control}
-            render={({ field }) => (
-              <Input
-                {...field}
-                type="time"
-                label="End Time"
-                variant="bordered"
-                isInvalid={Boolean(errors.endTime)}
-                errorMessage={errors.endTime?.message}
-              />
-            )}
-          />
-          <Controller
-            name="room"
-            control={control}
-            render={({ field }) => (
-              <Input
-                {...field}
-                label="Room"
-                placeholder="Room 301"
-                variant="bordered"
-                isInvalid={Boolean(errors.room)}
-                errorMessage={errors.room?.message}
-              />
-            )}
-          />
-        </div>
-      </FormModal>
+                <FormGrid className="gap-3">
+                  <Controller
+                    name="semester"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Semester"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={
+                          field.value !== undefined && field.value !== null
+                            ? [String(field.value)]
+                            : ["1"]
+                        }
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? Number(first) : 1);
+                        }}
+                        isInvalid={Boolean(errors.semester)}
+                        errorMessage={errors.semester?.message}
+                      >
+                        {SEMESTER_8_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} textValue={opt.label}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                  <Controller
+                    name="subject"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Subject"
+                        placeholder={
+                          isSubjectsLoading
+                            ? "Loading subjects..."
+                            : isSubjectsError
+                              ? "Failed to load subjects"
+                              : filteredSubjects.length === 0
+                                ? "No subjects for selected dept & semester"
+                                : "Select subject"
+                        }
+                        isDisabled={isSubjectsLoading || filteredSubjects.length === 0}
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                        isInvalid={Boolean(errors.subject)}
+                        errorMessage={
+                          errors.subject?.message ||
+                          (filteredSubjects.length === 0 && !isSubjectsLoading
+                            ? "Create a subject for this department & semester first."
+                            : undefined)
+                        }
+                      >
+                        {filteredSubjects.map((s) => (
+                          <SelectItem
+                            key={s._id}
+                            textValue={`${s.code} — ${s.name}`}
+                          >
+                            {s.code} — {s.name}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                </FormGrid>
+
+                <FormGrid className="gap-3">
+                  <Controller
+                    name="teacher"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Teacher"
+                        placeholder="Select teacher"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                        isInvalid={Boolean(errors.teacher)}
+                        errorMessage={errors.teacher?.message}
+                      >
+                        {teachers.map((t) => (
+                          <SelectItem
+                            key={t._id}
+                            textValue={`${t.user?.fullName} (${t.department?.code})`}
+                          >
+                            {t.user?.fullName} ({t.department?.code})
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                  <Controller
+                    name="dayOfWeek"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Day of Week"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : ["Sunday"]}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "Sunday");
+                        }}
+                        isInvalid={Boolean(errors.dayOfWeek)}
+                        errorMessage={errors.dayOfWeek?.message}
+                      >
+                        {DAYS_OF_WEEK_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} textValue={opt.label}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                </FormGrid>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Controller
+                    name="startTime"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        type="time"
+                        label="Start Time"
+                        variant="bordered"
+                        size="sm"
+                        isInvalid={Boolean(errors.startTime)}
+                        errorMessage={errors.startTime?.message}
+                      />
+                    )}
+                  />
+                  <Controller
+                    name="endTime"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        type="time"
+                        label="End Time"
+                        variant="bordered"
+                        size="sm"
+                        isInvalid={Boolean(errors.endTime)}
+                        errorMessage={errors.endTime?.message}
+                      />
+                    )}
+                  />
+                  <Controller
+                    name="room"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        label="Room"
+                        placeholder="Room 301"
+                        variant="bordered"
+                        size="sm"
+                        isInvalid={Boolean(errors.room)}
+                        errorMessage={errors.room?.message}
+                      />
+                    )}
+                  />
+                </div>
+              </ModalBody>
+
+              <ModalFooter className="border-t border-slate-100 bg-white">
+                <Button
+                  type="button"
+                  variant="flat"
+                  onPress={onClose}
+                  isDisabled={saveMutation.isPending}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  color="primary"
+                  isLoading={saveMutation.isPending}
+                >
+                  {editing ? "Update Slot" : "Create Slot"}
+                </Button>
+              </ModalFooter>
+            </form>
+          )}
+        </ModalContent>
+      </Modal>
 
       <ConfirmDialog
         isOpen={Boolean(statusTarget)}

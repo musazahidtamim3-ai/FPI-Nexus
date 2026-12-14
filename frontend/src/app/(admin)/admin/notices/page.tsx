@@ -6,6 +6,11 @@ import {
   Checkbox,
   CheckboxGroup,
   Input,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
   Select,
   SelectItem,
   Switch,
@@ -13,15 +18,14 @@ import {
 } from "@heroui/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Edit3, Globe, Lock, Plus, Power } from "lucide-react";
-import { useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { useEffect, useState } from "react";
+import { Controller, FieldErrors, useForm } from "react-hook-form";
 import { z } from "zod";
 import {
   ConfirmDialog,
   DataTable,
   DataTableColumn,
   FormGrid,
-  FormModal,
   PageHeader,
   SearchFilterBar,
   StatusBadge,
@@ -29,7 +33,6 @@ import {
 import { ApiClientError } from "@/lib/api";
 import {
   ROLE_OPTIONS,
-  SEMESTER_OPTIONS,
   STATUS_FILTER_OPTIONS,
   formatDateShort,
   toDateInputValue,
@@ -38,6 +41,17 @@ import { notify } from "@/lib/toast";
 import { adminApi } from "@/services/admin.service";
 import { UserRole } from "@/types";
 import { NoticeRecord } from "@/types/admin";
+
+const SEMESTER_8_OPTIONS = [
+  { label: "1st Semester", value: "1" },
+  { label: "2nd Semester", value: "2" },
+  { label: "3rd Semester", value: "3" },
+  { label: "4th Semester", value: "4" },
+  { label: "5th Semester", value: "5" },
+  { label: "6th Semester", value: "6" },
+  { label: "7th Semester", value: "7" },
+  { label: "8th Semester", value: "8" },
+];
 
 const noticeSchema = z.object({
   title: z.string().trim().min(3, "Title is required").max(200),
@@ -116,6 +130,12 @@ export default function AdminNoticesPage() {
     },
   });
 
+  useEffect(() => {
+    if (!isModalOpen) {
+      setFormError(null);
+    }
+  }, [isModalOpen]);
+
   const saveMutation = useMutation({
     mutationFn: (values: NoticeFormValues) => {
       const payload: Record<string, unknown> = {
@@ -124,7 +144,11 @@ export default function AdminNoticesPage() {
         targetRoles: values.targetRoles,
         isPublished: values.isPublished,
         department: values.department || (editing ? null : undefined),
-        semester: values.semester ? Number(values.semester) : editing ? null : undefined,
+        semester: values.semester
+          ? Number(values.semester)
+          : editing
+            ? null
+            : undefined,
         academicSession: values.academicSession || (editing ? null : undefined),
         expiresAt: values.expiresAt || (editing ? null : undefined),
       };
@@ -136,13 +160,15 @@ export default function AdminNoticesPage() {
       notify.success(editing ? "Notice updated" : "Notice created");
       setIsModalOpen(false);
       setEditing(null);
+      setFormError(null);
       void queryClient.invalidateQueries({ queryKey: ["admin", "notices"] });
       void queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
     },
     onError: (err) => {
-      setFormError(
-        err instanceof ApiClientError ? err.message : "Failed to save notice"
-      );
+      const message =
+        err instanceof ApiClientError ? err.message : "Failed to save notice";
+      setFormError(message);
+      notify.error("Save failed", message);
     },
   });
 
@@ -214,13 +240,29 @@ export default function AdminNoticesPage() {
     setIsModalOpen(true);
   };
 
+  const onValidSubmit = (vals: NoticeFormValues) => {
+    setFormError(null);
+    saveMutation.mutate(vals);
+  };
+
+  const onInvalidSubmit = (formErrors: FieldErrors<NoticeFormValues>) => {
+    const firstError = Object.values(formErrors).find(
+      (item) => item && typeof item === "object" && "message" in item
+    );
+    const msg =
+      firstError && typeof firstError.message === "string"
+        ? firstError.message
+        : "Please check all required fields before submitting.";
+    setFormError(msg);
+  };
+
   const columns: DataTableColumn<NoticeRecord>[] = [
     {
       key: "title",
       label: "Notice",
       renderCell: (item) => (
-        <div className="max-w-md">
-          <p className="font-medium text-slate-900">{item.title}</p>
+        <div className="max-w-md min-w-0">
+          <p className="truncate font-medium text-slate-900">{item.title}</p>
           <p className="line-clamp-1 text-xs text-slate-500">{item.content}</p>
         </div>
       ),
@@ -314,7 +356,7 @@ export default function AdminNoticesPage() {
   ];
 
   return (
-    <section className="space-y-6">
+    <section className="w-full max-w-full space-y-6 overflow-x-hidden">
       <PageHeader
         role="admin"
         title="Notices"
@@ -395,173 +437,239 @@ export default function AdminNoticesPage() {
         pagination={
           data?.meta
             ? {
-                page: data.meta.page,
-                totalPages: data.meta.totalPages,
-                total: data.meta.total,
-                onPageChange: setPage,
-              }
+              page: data.meta.page,
+              totalPages: data.meta.totalPages,
+              total: data.meta.total,
+              onPageChange: setPage,
+            }
             : undefined
         }
       />
 
-      <FormModal
+      <Modal
         isOpen={isModalOpen}
         onOpenChange={setIsModalOpen}
         size="xl"
-        title={editing ? "Update Notice" : "Create Notice"}
-        onSubmit={handleSubmit((vals) => {
-          setFormError(null);
-          saveMutation.mutate(vals);
-        })}
-        submitLabel={editing ? "Save Changes" : "Create Notice"}
-        isSubmitting={saveMutation.isPending}
-        errorMessage={formError}
+        placement="center"
+        scrollBehavior="inside"
       >
-        <Controller
-          name="title"
-          control={control}
-          render={({ field }) => (
-            <Input
-              {...field}
-              label="Notice Title"
-              placeholder="Semester Mid-Term Schedule Announcement"
-              variant="bordered"
-              isInvalid={Boolean(errors.title)}
-              errorMessage={errors.title?.message}
-            />
-          )}
-        />
-
-        <Controller
-          name="content"
-          control={control}
-          render={({ field }) => (
-            <Textarea
-              {...field}
-              label="Content"
-              minRows={4}
-              placeholder="Enter notice details..."
-              variant="bordered"
-              isInvalid={Boolean(errors.content)}
-              errorMessage={errors.content?.message}
-            />
-          )}
-        />
-
-        <Controller
-          name="targetRoles"
-          control={control}
-          render={({ field }) => (
-            <CheckboxGroup
-              label="Target Audience"
-              orientation="horizontal"
-              value={field.value}
-              onValueChange={(vals) => field.onChange(vals as UserRole[])}
-              isInvalid={Boolean(errors.targetRoles)}
-              errorMessage={errors.targetRoles?.message}
+        <ModalContent className="max-h-[90vh]">
+          {(onClose) => (
+            <form
+              onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
+              className="flex max-h-[90vh] flex-col overflow-hidden"
+              noValidate
             >
-              <Checkbox value="admin">Admin</Checkbox>
-              <Checkbox value="teacher">Teacher</Checkbox>
-              <Checkbox value="student">Student</Checkbox>
-            </CheckboxGroup>
+              <ModalHeader className="flex flex-col gap-1 border-b border-slate-100">
+                <h2 className="font-heading text-lg font-semibold text-slate-900">
+                  {editing ? "Update Notice" : "Create Notice"}
+                </h2>
+                <p className="text-xs font-normal text-slate-500">
+                  Target specific roles, departments, or semesters and control publication status.
+                </p>
+              </ModalHeader>
+
+              <ModalBody className="space-y-3.5 overflow-y-auto py-4">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                  >
+                    {formError}
+                  </div>
+                )}
+
+                <Controller
+                  name="title"
+                  control={control}
+                  render={({ field }) => (
+                    <Input
+                      {...field}
+                      className="min-w-0"
+                      label="Notice Title"
+                      placeholder="Semester Mid-Term Schedule Announcement"
+                      variant="bordered"
+                      size="sm"
+                      isInvalid={Boolean(errors.title)}
+                      errorMessage={errors.title?.message}
+                    />
+                  )}
+                />
+
+                <Controller
+                  name="content"
+                  control={control}
+                  render={({ field }) => (
+                    <Textarea
+                      {...field}
+                      className="min-w-0"
+                      label="Content"
+                      minRows={3}
+                      maxRows={6}
+                      placeholder="Enter notice details..."
+                      variant="bordered"
+                      size="sm"
+                      isInvalid={Boolean(errors.content)}
+                      errorMessage={errors.content?.message}
+                    />
+                  )}
+                />
+
+                <Controller
+                  name="targetRoles"
+                  control={control}
+                  render={({ field }) => (
+                    <CheckboxGroup
+                      label="Target Audience"
+                      orientation="horizontal"
+                      size="sm"
+                      value={field.value}
+                      onValueChange={(vals) => field.onChange(vals as UserRole[])}
+                      isInvalid={Boolean(errors.targetRoles)}
+                      errorMessage={errors.targetRoles?.message}
+                      classNames={{
+                        label: "text-xs font-semibold text-slate-700",
+                      }}
+                    >
+                      <Checkbox value="admin">Admin</Checkbox>
+                      <Checkbox value="teacher">Teacher</Checkbox>
+                      <Checkbox value="student">Student</Checkbox>
+                    </CheckboxGroup>
+                  )}
+                />
+
+                <FormGrid className="gap-3">
+                  <Controller
+                    name="department"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Department Scope (Optional)"
+                        placeholder="All Departments"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                      >
+                        {activeDepartments.map((d) => (
+                          <SelectItem
+                            key={d._id}
+                            textValue={`${d.code} — ${d.name}`}
+                          >
+                            {d.code} — {d.name}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                  <Controller
+                    name="semester"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Semester Scope (Optional)"
+                        placeholder="All Semesters"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                      >
+                        {SEMESTER_8_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} textValue={opt.label}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                </FormGrid>
+
+                <FormGrid className="gap-3">
+                  <Controller
+                    name="academicSession"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Academic Session (Optional)"
+                        placeholder="All Sessions"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                      >
+                        {activeSessions.map((s) => (
+                          <SelectItem key={s._id} textValue={s.name}>
+                            {s.name}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                  <Controller
+                    name="expiresAt"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        type="date"
+                        label="Expiration Date (Optional)"
+                        variant="bordered"
+                        size="sm"
+                      />
+                    )}
+                  />
+                </FormGrid>
+
+                <Controller
+                  name="isPublished"
+                  control={control}
+                  render={({ field }) => (
+                    <Switch
+                      isSelected={field.value}
+                      onValueChange={field.onChange}
+                      color="primary"
+                      size="sm"
+                    >
+                      Publish immediately to selected audience
+                    </Switch>
+                  )}
+                />
+              </ModalBody>
+
+              <ModalFooter className="border-t border-slate-100 bg-white">
+                <Button
+                  type="button"
+                  variant="flat"
+                  onPress={onClose}
+                  isDisabled={saveMutation.isPending}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  color="primary"
+                  isLoading={saveMutation.isPending}
+                >
+                  {editing ? "Save Changes" : "Create Notice"}
+                </Button>
+              </ModalFooter>
+            </form>
           )}
-        />
-
-        <FormGrid>
-          <Controller
-            name="department"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Department Scope (Optional)"
-                placeholder="All Departments"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-              >
-                {activeDepartments.map((d) => (
-                  <SelectItem key={d._id}>
-                    {d.code} — {d.name}
-                  </SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-          <Controller
-            name="semester"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Semester Scope (Optional)"
-                placeholder="All Semesters"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-              >
-                {SEMESTER_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value}>{opt.label}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-        </FormGrid>
-
-        <FormGrid>
-          <Controller
-            name="academicSession"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Academic Session (Optional)"
-                placeholder="All Sessions"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-              >
-                {activeSessions.map((s) => (
-                  <SelectItem key={s._id}>{s.name}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-          <Controller
-            name="expiresAt"
-            control={control}
-            render={({ field }) => (
-              <Input
-                {...field}
-                type="date"
-                label="Expiration Date (Optional)"
-                variant="bordered"
-              />
-            )}
-          />
-        </FormGrid>
-
-        <Controller
-          name="isPublished"
-          control={control}
-          render={({ field }) => (
-            <Switch
-              isSelected={field.value}
-              onValueChange={field.onChange}
-              color="primary"
-              size="sm"
-            >
-              Publish immediately to selected audience
-            </Switch>
-          )}
-        />
-      </FormModal>
+        </ModalContent>
+      </Modal>
 
       <ConfirmDialog
         isOpen={Boolean(statusTarget)}

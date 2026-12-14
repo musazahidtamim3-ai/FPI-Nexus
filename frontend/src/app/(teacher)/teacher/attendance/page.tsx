@@ -80,7 +80,7 @@ export default function TeacherAttendancePage() {
           ],
           queryFn: () =>
                teacherApi.getSubjectStudents(selectedSubject, {
-                    limit: 500,
+                    limit: 100,
                     ...(selectedSession
                          ? { academicSession: selectedSession }
                          : {}),

@@ -56,7 +56,7 @@ export default function StudentExamsPage() {
                     </p>
                </div>
 
-               <div className="grid gap-4 sm:grid-cols-2">
+               <div className="grid gap-4 grid-cols-2">
                     <div className="rounded-2xl border border-violet-100 bg-violet-50 p-5">
                          <div className="flex items-center justify-between">
                               <p className="text-sm text-slate-600">Total Upcoming Exams</p>

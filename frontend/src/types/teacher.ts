@@ -194,3 +194,28 @@ export interface TeacherResultRecord {
      isActive: boolean;
      createdAt: string;
 }
+export interface TeacherSubjectRecord {
+     _id: string;
+     subject: {
+          _id: string;
+          name: string;
+          code: string;
+          semester: number;
+          credits?: number;
+          description?: string;
+          isActive: boolean;
+     };
+     department: {
+          _id: string;
+          name: string;
+          code: string;
+     };
+     academicSession: {
+          _id: string;
+          name: string;
+          startDate?: string;
+          endDate?: string;
+          isCurrent?: boolean;
+     };
+     semester: number;
+}

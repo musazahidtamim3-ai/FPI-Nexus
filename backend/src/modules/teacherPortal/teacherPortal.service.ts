@@ -4,7 +4,6 @@ import {
   Result,
   Routine,
   Student,
-  TeacherAssignment,
   User,
 } from "../../models";
 import {
@@ -17,13 +16,18 @@ import {
   getTeacherActiveAssignments,
   resolveAuthenticatedTeacher,
 } from "../../utils/teacherScope";
+import {
+  BadRequestError,
+  ForbiddenError,
+} from "../../utils/AppError";
+
 
 export const getAssignedSubjects = async (
   userId: string,
   query: Record<string, unknown>
 ) => {
   const teacher = await resolveAuthenticatedTeacher(userId);
-  const { page, limit, skip, sortDirection } = parsePagination(query);
+  const { page, limit, skip } = parsePagination(query);
 
   const filter: Record<string, unknown> = {
     teacher: teacher._id,
@@ -34,23 +38,48 @@ export const getAssignedSubjects = async (
     filter.academicSession = query.academicSession;
   }
 
-  const [items, total] = await Promise.all([
-    TeacherAssignment.find(filter)
-      .populate("subject", "name code semester credits description isActive")
-      .populate("department", "name code")
-      .populate("academicSession", "name startDate endDate isCurrent")
-      .sort({ createdAt: sortDirection })
-      .skip(skip)
-      .limit(limit)
-      .lean(),
-    TeacherAssignment.countDocuments(filter),
-  ]);
+  const routines = await Routine.find(filter)
+    .populate("subject", "name code semester credits description isActive")
+    .populate("department", "name code")
+    .populate("academicSession", "name startDate endDate isCurrent")
+    .lean();
+
+  const subjectMap = new Map<string, any>();
+
+  for (const routine of routines) {
+    const subject = routine.subject as any;
+
+    if (!subject?._id || !subject.isActive) continue;
+
+    const subjectId = subject._id.toString();
+
+    const key = [
+      subjectId,
+      routine.department._id.toString(),
+      routine.academicSession._id.toString(),
+      routine.semester,
+    ].join(":");
+
+    if (!subjectMap.has(key)) {
+      subjectMap.set(key, {
+        _id: subjectId,
+        subject,
+        department: routine.department,
+        academicSession: routine.academicSession,
+        semester: routine.semester,
+      });
+    }
+  }
+
+  const allSubjects = Array.from(subjectMap.values());
+  const total = allSubjects.length;
 
   return {
-    items,
+    items: allSubjects.slice(skip, skip + limit),
     meta: buildPaginationMeta(total, page, limit),
   };
 };
+
 
 export const getAssignedSubjectStudents = async (
   userId: string,
@@ -58,71 +87,69 @@ export const getAssignedSubjectStudents = async (
   query: Record<string, unknown>
 ) => {
   const teacher = await resolveAuthenticatedTeacher(userId);
-  const { page, limit, skip, sortDirection } = parsePagination(query);
+  const { page, limit, skip } = parsePagination(query);
 
   const academicSessionId =
     typeof query.academicSession === "string" && query.academicSession
       ? query.academicSession
       : undefined;
 
-  if (academicSessionId) {
-    await ensureTeacherAssignedToSubject(
-      teacher._id.toString(),
-      subjectId,
-      academicSessionId
+  if (!academicSessionId) {
+    throw new BadRequestError("Academic session is required");
+  }
+
+  // Verify teacher's subject assignment through Routine.
+  const routines = await Routine.find({
+    teacher: teacher._id,
+    subject: subjectId,
+    academicSession: academicSessionId,
+    isActive: true,
+  }).lean();
+
+  if (routines.length === 0) {
+    throw new ForbiddenError(
+      "Access denied: you are not assigned to this subject"
     );
   }
 
-  const assignments = await TeacherAssignment.find({
-    teacher: teacher._id,
-    subject: subjectId,
-    isActive: true,
-    ...(academicSessionId ? { academicSession: academicSessionId } : {}),
-  });
+  // Collect unique department + session + semester combinations.
+  const cohortMap = new Map<string, {
+    department: unknown;
+    academicSession: unknown;
+    semester: unknown;
+  }>();
 
-  if (assignments.length === 0) {
-    await ensureTeacherAssignedToSubject(teacher._id.toString(), subjectId);
+  for (const routine of routines) {
+    const key = [
+      routine.department.toString(),
+      routine.academicSession.toString(),
+      routine.semester,
+    ].join(":");
+
+    if (!cohortMap.has(key)) {
+      cohortMap.set(key, {
+        department: routine.department,
+        academicSession: routine.academicSession,
+        semester: routine.semester,
+      });
+    }
   }
 
-  const cohortFilters = assignments.map((a) => ({
-    department: a.department,
-    academicSession: a.academicSession,
-    semester: a.semester,
-  }));
-
-  const filter: Record<string, unknown> = {
+  const filter = {
     isActive: true,
-    $or: cohortFilters,
+    $or: Array.from(cohortMap.values()),
   };
-
-  if (typeof query.search === "string" && query.search.trim()) {
-    const regex = new RegExp(escapeRegex(query.search.trim()), "i");
-    const matchingUsers = await User.find({
-      role: "student",
-      $or: [{ fullName: regex }, { email: regex }],
-    }).distinct("_id");
-
-    filter.$and = [
-      {
-        $or: [
-          { studentId: regex },
-          { rollNumber: regex },
-          { registrationNumber: regex },
-          { user: { $in: matchingUsers } },
-        ],
-      },
-    ];
-  }
 
   const [items, total] = await Promise.all([
     Student.find(filter)
-      .populate("user", "fullName email phone avatarUrl isActive")
+      .populate("user", "fullName email isActive")
       .populate("department", "name code")
       .populate("academicSession", "name isCurrent")
-      .sort({ rollNumber: sortDirection === 1 ? 1 : 1, createdAt: sortDirection })
+      .sort({ rollNumber: 1 })
       .skip(skip)
       .limit(limit)
       .lean(),
+
     Student.countDocuments(filter),
   ]);
 
@@ -131,6 +158,7 @@ export const getAssignedSubjectStudents = async (
     meta: buildPaginationMeta(total, page, limit),
   };
 };
+
 
 export const getTeacherOwnRoutine = async (
   userId: string,

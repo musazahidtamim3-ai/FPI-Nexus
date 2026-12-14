@@ -1,27 +1,48 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Button, Input, Select, SelectItem, Textarea } from "@heroui/react";
+import {
+  Button,
+  Input,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+  Select,
+  SelectItem,
+  Textarea,
+} from "@heroui/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Edit3, Plus, Power } from "lucide-react";
-import { useState } from "react";
-import { Controller, useForm } from "react-hook-form";
+import { useEffect, useState } from "react";
+import { Controller, FieldErrors, useForm } from "react-hook-form";
 import { z } from "zod";
 import {
   ConfirmDialog,
   DataTable,
   DataTableColumn,
   FormGrid,
-  FormModal,
   PageHeader,
   SearchFilterBar,
   StatusBadge,
 } from "@/components/ui";
 import { ApiClientError } from "@/lib/api";
-import { SEMESTER_OPTIONS, STATUS_FILTER_OPTIONS } from "@/lib/constants";
+import { STATUS_FILTER_OPTIONS } from "@/lib/constants";
 import { notify } from "@/lib/toast";
 import { adminApi } from "@/services/admin.service";
 import { SubjectRecord } from "@/types/admin";
+
+const SEMESTER_8_OPTIONS = [
+  { label: "1st Semester", value: "1" },
+  { label: "2nd Semester", value: "2" },
+  { label: "3rd Semester", value: "3" },
+  { label: "4th Semester", value: "4" },
+  { label: "5th Semester", value: "5" },
+  { label: "6th Semester", value: "6" },
+  { label: "7th Semester", value: "7" },
+  { label: "8th Semester", value: "8" },
+];
 
 const subjectSchema = z.object({
   name: z.string().trim().min(2, "Subject name is required").max(150),
@@ -78,7 +99,7 @@ export default function AdminSubjectsPage() {
     handleSubmit,
     reset,
     formState: { errors },
-  } = useForm({
+  } = useForm<SubjectFormValues>({
     resolver: zodResolver(subjectSchema),
     defaultValues: {
       name: "",
@@ -90,22 +111,36 @@ export default function AdminSubjectsPage() {
     },
   });
 
+  useEffect(() => {
+    if (!isModalOpen) {
+      setFormError(null);
+    }
+  }, [isModalOpen]);
+
   const saveMutation = useMutation({
-    mutationFn: (values: SubjectFormValues) =>
-      editing
-        ? adminApi.updateSubject(editing._id, values)
-        : adminApi.createSubject(values),
+    mutationFn: (values: SubjectFormValues) => {
+      const payload = {
+        ...values,
+        semester: Number(values.semester),
+        credits: Number(values.credits),
+      };
+      return editing
+        ? adminApi.updateSubject(editing._id, payload)
+        : adminApi.createSubject(payload);
+    },
     onSuccess: () => {
       notify.success(editing ? "Subject updated" : "Subject created");
       setIsModalOpen(false);
       setEditing(null);
+      setFormError(null);
       void queryClient.invalidateQueries({ queryKey: ["admin", "subjects"] });
       void queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
     },
     onError: (err) => {
-      setFormError(
-        err instanceof ApiClientError ? err.message : "Failed to save subject"
-      );
+      const message =
+        err instanceof ApiClientError ? err.message : "Failed to save subject";
+      setFormError(message);
+      notify.error("Save failed", message);
     },
   });
 
@@ -159,6 +194,22 @@ export default function AdminSubjectsPage() {
     setIsModalOpen(true);
   };
 
+  const onValidSubmit = (vals: SubjectFormValues) => {
+    setFormError(null);
+    saveMutation.mutate(vals);
+  };
+
+  const onInvalidSubmit = (formErrors: FieldErrors<SubjectFormValues>) => {
+    const firstError = Object.values(formErrors).find(
+      (item) => item && typeof item === "object" && "message" in item
+    );
+    const msg =
+      firstError && typeof firstError.message === "string"
+        ? firstError.message
+        : "Please check all required fields before submitting.";
+    setFormError(msg);
+  };
+
   const columns: DataTableColumn<SubjectRecord>[] = [
     {
       key: "code",
@@ -173,9 +224,9 @@ export default function AdminSubjectsPage() {
       key: "name",
       label: "Subject",
       renderCell: (item) => (
-        <div>
-          <p className="font-medium text-slate-900">{item.name}</p>
-          <p className="text-xs text-slate-500">
+        <div className="min-w-0">
+          <p className="truncate font-medium text-slate-900">{item.name}</p>
+          <p className="truncate text-xs text-slate-500">
             {item.department?.name} ({item.department?.code})
           </p>
         </div>
@@ -227,7 +278,7 @@ export default function AdminSubjectsPage() {
   ];
 
   return (
-    <section className="space-y-6">
+    <section className="w-full max-w-full space-y-6 overflow-x-hidden">
       <PageHeader
         role="admin"
         title="Subjects"
@@ -268,7 +319,7 @@ export default function AdminSubjectsPage() {
             key: "semester",
             label: "Semester",
             value: semesterFilter,
-            options: SEMESTER_OPTIONS,
+            options: SEMESTER_8_OPTIONS,
             onChange: (val) => {
               setSemesterFilter(val);
               setPage(1);
@@ -308,136 +359,204 @@ export default function AdminSubjectsPage() {
         pagination={
           data?.meta
             ? {
-                page: data.meta.page,
-                totalPages: data.meta.totalPages,
-                total: data.meta.total,
-                onPageChange: setPage,
-              }
+              page: data.meta.page,
+              totalPages: data.meta.totalPages,
+              total: data.meta.total,
+              onPageChange: setPage,
+            }
             : undefined
         }
       />
 
-      <FormModal
+      <Modal
         isOpen={isModalOpen}
         onOpenChange={setIsModalOpen}
-        title={editing ? "Update Subject" : "Create Subject"}
-        onSubmit={handleSubmit((vals) => {
-          setFormError(null);
-          saveMutation.mutate(vals as SubjectFormValues);
-        })}
-        submitLabel={editing ? "Update Subject" : "Create Subject"}
-        isSubmitting={saveMutation.isPending}
-        errorMessage={formError}
+        size="xl"
+        placement="center"
+        scrollBehavior="inside"
       >
-        <FormGrid>
-          <Controller
-            name="name"
-            control={control}
-            render={({ field }) => (
-              <Input
-                {...field}
-                label="Subject Name"
-                placeholder="Data Structures & Algorithms"
-                variant="bordered"
-                isInvalid={Boolean(errors.name)}
-                errorMessage={errors.name?.message}
-              />
-            )}
-          />
-          <Controller
-            name="code"
-            control={control}
-            render={({ field }) => (
-              <Input
-                {...field}
-                label="Subject Code"
-                placeholder="66641"
-                variant="bordered"
-                isInvalid={Boolean(errors.code)}
-                errorMessage={errors.code?.message}
-              />
-            )}
-          />
-        </FormGrid>
+        <ModalContent className="max-h-[90vh]">
+          {(onClose) => (
+            <form
+              onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
+              className="flex max-h-[90vh] flex-col overflow-hidden"
+              noValidate
+            >
+              <ModalHeader className="flex flex-col gap-1 border-b border-slate-100">
+                <h2 className="font-heading text-lg font-semibold text-slate-900">
+                  {editing ? "Update Subject" : "Create Subject"}
+                </h2>
+                <p className="text-xs font-normal text-slate-500">
+                  Define subject details, department placement, semester, and credit hours.
+                </p>
+              </ModalHeader>
 
-        <FormGrid>
-          <Controller
-            name="department"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Department"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-                isInvalid={Boolean(errors.department)}
-                errorMessage={errors.department?.message}
-              >
-                {activeDepartments.map((d) => (
-                  <SelectItem key={d._id}>
-                    {d.code} — {d.name}
-                  </SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-          <Controller
-            name="semester"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Semester"
-                variant="bordered"
-                selectedKeys={field.value ? [String(field.value)] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? Number(first) : 1);
-                }}
-                isInvalid={Boolean(errors.semester)}
-                errorMessage={errors.semester?.message}
-              >
-                {SEMESTER_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value}>{opt.label}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-        </FormGrid>
+              <ModalBody className="space-y-3.5 overflow-y-auto py-4">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                  >
+                    {formError}
+                  </div>
+                )}
 
-        <Controller
-          name="credits"
-          control={control}
-          render={({ field }) => (
-            <Input
-              type="number"
-              step="0.5"
-              label="Credits"
-              variant="bordered"
-              value={String(field.value ?? "")}
-              onValueChange={(v) => field.onChange(v)}
-              isInvalid={Boolean(errors.credits)}
-              errorMessage={errors.credits?.message}
-            />
+                <FormGrid className="gap-3">
+                  <Controller
+                    name="name"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        label="Subject Name"
+                        placeholder="Data Structures & Algorithms"
+                        variant="bordered"
+                        size="sm"
+                        isInvalid={Boolean(errors.name)}
+                        errorMessage={errors.name?.message}
+                      />
+                    )}
+                  />
+                  <Controller
+                    name="code"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        label="Subject Code"
+                        placeholder="66641"
+                        variant="bordered"
+                        size="sm"
+                        isInvalid={Boolean(errors.code)}
+                        errorMessage={errors.code?.message}
+                      />
+                    )}
+                  />
+                </FormGrid>
+
+                <FormGrid className="gap-3">
+                  <Controller
+                    name="department"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Department"
+                        placeholder="Select department"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                        isInvalid={Boolean(errors.department)}
+                        errorMessage={errors.department?.message}
+                      >
+                        {activeDepartments.map((d) => (
+                          <SelectItem
+                            key={d._id}
+                            textValue={`${d.code} — ${d.name}`}
+                          >
+                            {d.code} — {d.name}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                  <Controller
+                    name="semester"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Semester"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={
+                          field.value !== undefined && field.value !== null
+                            ? [String(field.value)]
+                            : ["1"]
+                        }
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? Number(first) : 1);
+                        }}
+                        isInvalid={Boolean(errors.semester)}
+                        errorMessage={errors.semester?.message}
+                      >
+                        {SEMESTER_8_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} textValue={opt.label}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                </FormGrid>
+
+                <Controller
+                  name="credits"
+                  control={control}
+                  render={({ field }) => (
+                    <Input
+                      className="min-w-0"
+                      type="number"
+                      step="0.5"
+                      label="Credits"
+                      variant="bordered"
+                      size="sm"
+                      value={String(field.value ?? "")}
+                      onValueChange={(v) => field.onChange(v)}
+                      isInvalid={Boolean(errors.credits)}
+                      errorMessage={errors.credits?.message}
+                    />
+                  )}
+                />
+
+                <Controller
+                  name="description"
+                  control={control}
+                  render={({ field }) => (
+                    <Textarea
+                      {...field}
+                      className="min-w-0"
+                      label="Description (Optional)"
+                      placeholder="Brief syllabus overview or course notes..."
+                      variant="bordered"
+                      size="sm"
+                      minRows={2}
+                      maxRows={4}
+                      isInvalid={Boolean(errors.description)}
+                      errorMessage={errors.description?.message}
+                    />
+                  )}
+                />
+              </ModalBody>
+
+              <ModalFooter className="border-t border-slate-100 bg-white">
+                <Button
+                  type="button"
+                  variant="flat"
+                  onPress={onClose}
+                  isDisabled={saveMutation.isPending}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  color="primary"
+                  isLoading={saveMutation.isPending}
+                >
+                  {editing ? "Update Subject" : "Create Subject"}
+                </Button>
+              </ModalFooter>
+            </form>
           )}
-        />
-
-        <Controller
-          name="description"
-          control={control}
-          render={({ field }) => (
-            <Textarea
-              {...field}
-              label="Description (Optional)"
-              variant="bordered"
-              isInvalid={Boolean(errors.description)}
-              errorMessage={errors.description?.message}
-            />
-          )}
-        />
-      </FormModal>
+        </ModalContent>
+      </Modal>
 
       <ConfirmDialog
         isOpen={Boolean(statusTarget)}
