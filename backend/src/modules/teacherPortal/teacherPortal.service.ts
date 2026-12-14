@@ -135,7 +135,7 @@ export const getAssignedSubjectStudents = async (
     }
   }
 
-  const filter = {
+  const filter: any = {
     isActive: true,
     $or: Array.from(cohortMap.values()),
   };

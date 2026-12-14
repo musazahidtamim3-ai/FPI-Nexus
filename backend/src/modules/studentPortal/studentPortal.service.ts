@@ -131,7 +131,7 @@ export const listStudentAttendance = async (
      const student = await resolveStudent(userId);
      const { page, limit, skip, sortDirection } = parsePagination(query);
 
-     const filter: Record<string, unknown> = {
+     const filter: any = {
           ...getCohortFilter(student),
           "records.student": student._id,
      };
@@ -217,7 +217,7 @@ export const listStudentExams = async (
      const student = await resolveStudent(userId);
      const { page, limit, skip } = parsePagination(query);
 
-     const filter: Record<string, unknown> = {
+     const filter: any = {
           ...getCohortFilter(student),
           startDate: { $gte: new Date(new Date().setHours(0, 0, 0, 0)) },
      };
@@ -329,7 +329,7 @@ export const listStudentNotices = async (
 
 export const getStudentOverview = async (userId: string) => {
      const student = await resolveStudent(userId);
-     const cohort = getCohortFilter(student);
+     const cohort: any = getCohortFilter(student);
      const today = new Date();
      today.setHours(0, 0, 0, 0);
 
