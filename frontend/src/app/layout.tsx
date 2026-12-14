@@ -17,7 +17,7 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "FPI NEXUS — Institute Management System",
+  title: "FPI NEXUS - Institute Management System",
   description:
     "Institute Management System for Feni Government Polytechnic Institute, Bangladesh.",
 };
