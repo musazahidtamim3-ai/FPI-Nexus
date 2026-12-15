@@ -1,18 +1,27 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Button, Input, Select, SelectItem } from "@heroui/react";
+import {
+  Button,
+  Input,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+  Select,
+  SelectItem,
+} from "@heroui/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Edit3, Plus, Power, Trash2 } from "lucide-react";
-import { useState } from "react";
-import { Controller, useFieldArray, useForm } from "react-hook-form";
+import { useEffect, useMemo, useState } from "react";
+import { Controller, FieldErrors, useFieldArray, useForm } from "react-hook-form";
 import { z } from "zod";
 import {
   ConfirmDialog,
   DataTable,
   DataTableColumn,
   FormGrid,
-  FormModal,
   PageHeader,
   SearchFilterBar,
   StatusBadge,
@@ -20,7 +29,6 @@ import {
 import { ApiClientError } from "@/lib/api";
 import {
   EXAM_TYPE_OPTIONS,
-  SEMESTER_OPTIONS,
   STATUS_FILTER_OPTIONS,
   formatDateShort,
   toDateInputValue,
@@ -28,6 +36,17 @@ import {
 import { notify } from "@/lib/toast";
 import { adminApi } from "@/services/admin.service";
 import { ExamRecord } from "@/types/admin";
+
+const SEMESTER_8_OPTIONS = [
+  { label: "1st Semester", value: "1" },
+  { label: "2nd Semester", value: "2" },
+  { label: "3rd Semester", value: "3" },
+  { label: "4th Semester", value: "4" },
+  { label: "5th Semester", value: "5" },
+  { label: "6th Semester", value: "6" },
+  { label: "7th Semester", value: "7" },
+  { label: "8th Semester", value: "8" },
+];
 
 const examSubjectRowSchema = z
   .object({
@@ -59,7 +78,8 @@ const examSchema = z
     path: ["endDate"],
   });
 
-type ExamFormValues = z.infer<typeof examSchema>;
+type ExamFormInput = z.input<typeof examSchema>;
+type ExamFormValues = z.output<typeof examSchema>;
 
 export default function AdminExamsPage() {
   const queryClient = useQueryClient();
@@ -117,7 +137,7 @@ export default function AdminExamsPage() {
     reset,
     watch,
     formState: { errors },
-  } = useForm({
+  } = useForm<ExamFormInput, unknown, ExamFormValues>({
     resolver: zodResolver(examSchema),
     defaultValues: {
       title: "",
@@ -140,6 +160,12 @@ export default function AdminExamsPage() {
     },
   });
 
+  useEffect(() => {
+    if (!isModalOpen) {
+      setFormError(null);
+    }
+  }, [isModalOpen]);
+
   const { fields, append, remove } = useFieldArray({
     control,
     name: "subjects",
@@ -153,23 +179,32 @@ export default function AdminExamsPage() {
   const activeDepartments = departments.filter((d) => d.isActive);
   const sessions = sessionData?.data ?? [];
   const activeSessions = sessions.filter((s) => s.isActive);
-  const currentSession = activeSessions.find((s) => s.isCurrent) ?? activeSessions[0];
+  const currentSession =
+    activeSessions.find((s) => s.isCurrent) ?? activeSessions[0];
   const allSubjects = subjectData?.data ?? [];
-  const cohortSubjects = allSubjects.filter(
-    (s) =>
-      (!watchedDept || s.department?._id === watchedDept) &&
-      (!watchedSem || s.semester === watchedSem)
-  );
+
+  const cohortSubjects = useMemo(() => {
+    return allSubjects.filter((s) => {
+      const deptId =
+        typeof s.department === "string" ? s.department : s.department?._id;
+      const matchesDept = !watchedDept || deptId === watchedDept;
+      const matchesSem =
+        !watchedSem || Number.isNaN(watchedSem) || Number(s.semester) === watchedSem;
+      return matchesDept && matchesSem;
+    });
+  }, [allSubjects, watchedDept, watchedSem]);
 
   const saveMutation = useMutation({
     mutationFn: (values: ExamFormValues) => {
       const payload = {
         ...values,
+        semester: Number(values.semester),
+        durationMinutes: Number(values.durationMinutes),
         subjects: values.subjects.map((row) => ({
           subject: row.subject,
-          totalMarks: row.totalMarks,
-          passMarks: row.passMarks,
-          durationMinutes: row.durationMinutes,
+          totalMarks: Number(row.totalMarks),
+          passMarks: Number(row.passMarks),
+          durationMinutes: Number(row.durationMinutes),
           ...(row.examDate ? { examDate: row.examDate } : {}),
         })),
       };
@@ -181,13 +216,15 @@ export default function AdminExamsPage() {
       notify.success(editing ? "Exam updated" : "Exam created");
       setIsModalOpen(false);
       setEditing(null);
+      setFormError(null);
       void queryClient.invalidateQueries({ queryKey: ["admin", "exams"] });
       void queryClient.invalidateQueries({ queryKey: ["admin", "overview"] });
     },
     onError: (err) => {
-      setFormError(
-        err instanceof ApiClientError ? err.message : "Failed to save exam"
-      );
+      const message =
+        err instanceof ApiClientError ? err.message : "Failed to save exam";
+      setFormError(message);
+      notify.error("Save failed", message);
     },
   });
 
@@ -212,9 +249,11 @@ export default function AdminExamsPage() {
     setEditing(null);
     setFormError(null);
     const defaultDept = activeDepartments[0]?._id ?? "";
-    const firstSub = allSubjects.find(
-      (s) => s.department?._id === defaultDept && s.semester === 1
-    );
+    const firstSub = allSubjects.find((s) => {
+      const deptId =
+        typeof s.department === "string" ? s.department : s.department?._id;
+      return deptId === defaultDept && Number(s.semester) === 1;
+    });
     reset({
       title: "",
       examType: "final",
@@ -263,13 +302,39 @@ export default function AdminExamsPage() {
     setIsModalOpen(true);
   };
 
+  const onValidSubmit = (vals: ExamFormValues) => {
+    setFormError(null);
+    saveMutation.mutate(vals);
+  };
+
+  const onInvalidSubmit = (formErrors: FieldErrors<ExamFormInput>) => {
+    if (formErrors.endDate?.message) {
+      setFormError(String(formErrors.endDate.message));
+      return;
+    }
+    if (formErrors.subjects) {
+      setFormError(
+        "Please check all exam subject rows (subject selection, total/pass marks)."
+      );
+      return;
+    }
+    const firstError = Object.values(formErrors).find(
+      (item) => item && typeof item === "object" && "message" in item
+    );
+    const msg =
+      firstError && typeof firstError.message === "string"
+        ? firstError.message
+        : "Please check all required fields before submitting.";
+    setFormError(msg);
+  };
+
   const columns: DataTableColumn<ExamRecord>[] = [
     {
       key: "title",
       label: "Examination",
       renderCell: (item) => (
-        <div>
-          <p className="font-medium text-slate-900">{item.title}</p>
+        <div className="min-w-0">
+          <p className="truncate font-medium text-slate-900">{item.title}</p>
           <p className="text-xs capitalize text-slate-500">
             {item.examType.replace("_", " ")} • {item.subjects.length} subject(s)
           </p>
@@ -338,7 +403,7 @@ export default function AdminExamsPage() {
   ];
 
   return (
-    <section className="space-y-6">
+    <section className="w-full max-w-full space-y-6 overflow-x-hidden">
       <PageHeader
         role="admin"
         title="Examinations"
@@ -376,7 +441,7 @@ export default function AdminExamsPage() {
             key: "semester",
             label: "Semester",
             value: semesterFilter,
-            options: SEMESTER_OPTIONS,
+            options: SEMESTER_8_OPTIONS,
             onChange: (val) => {
               setSemesterFilter(val);
               setPage(1);
@@ -427,294 +492,387 @@ export default function AdminExamsPage() {
         pagination={
           data?.meta
             ? {
-                page: data.meta.page,
-                totalPages: data.meta.totalPages,
-                total: data.meta.total,
-                onPageChange: setPage,
-              }
+              page: data.meta.page,
+              totalPages: data.meta.totalPages,
+              total: data.meta.total,
+              onPageChange: setPage,
+            }
             : undefined
         }
       />
 
-      <FormModal
+      <Modal
         isOpen={isModalOpen}
         onOpenChange={setIsModalOpen}
         size="2xl"
-        title={editing ? "Update Examination" : "Schedule Examination"}
-        onSubmit={handleSubmit((vals) => {
-          setFormError(null);
-          saveMutation.mutate(vals as ExamFormValues);
-        })}
-        submitLabel={editing ? "Update Exam" : "Create Exam"}
-        isSubmitting={saveMutation.isPending}
-        errorMessage={formError}
+        placement="center"
+        scrollBehavior="inside"
       >
-        <FormGrid>
-          <Controller
-            name="title"
-            control={control}
-            render={({ field }) => (
-              <Input
-                {...field}
-                label="Exam Title"
-                placeholder="4th Semester Final Examination"
-                variant="bordered"
-                isInvalid={Boolean(errors.title)}
-                errorMessage={errors.title?.message}
-              />
-            )}
-          />
-          <Controller
-            name="examType"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Exam Type"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "final");
-                }}
-              >
-                {EXAM_TYPE_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value}>{opt.label}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-        </FormGrid>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Controller
-            name="department"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Department"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-                isInvalid={Boolean(errors.department)}
-                errorMessage={errors.department?.message}
-              >
-                {activeDepartments.map((d) => (
-                  <SelectItem key={d._id}>{d.code}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-          <Controller
-            name="academicSession"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Session"
-                variant="bordered"
-                selectedKeys={field.value ? [field.value] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? String(first) : "");
-                }}
-                isInvalid={Boolean(errors.academicSession)}
-                errorMessage={errors.academicSession?.message}
-              >
-                {activeSessions.map((s) => (
-                  <SelectItem key={s._id}>{s.name}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-          <Controller
-            name="semester"
-            control={control}
-            render={({ field }) => (
-              <Select
-                label="Semester"
-                variant="bordered"
-                selectedKeys={field.value ? [String(field.value)] : []}
-                onSelectionChange={(keys) => {
-                  const first = Array.from(keys)[0];
-                  field.onChange(first ? Number(first) : 1);
-                }}
-              >
-                {SEMESTER_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value}>{opt.label}</SelectItem>
-                ))}
-              </Select>
-            )}
-          />
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <Controller
-            name="startDate"
-            control={control}
-            render={({ field }) => (
-              <Input
-                {...field}
-                type="date"
-                label="Start Date"
-                variant="bordered"
-                isInvalid={Boolean(errors.startDate)}
-                errorMessage={errors.startDate?.message}
-              />
-            )}
-          />
-          <Controller
-            name="endDate"
-            control={control}
-            render={({ field }) => (
-              <Input
-                {...field}
-                type="date"
-                label="End Date"
-                variant="bordered"
-                isInvalid={Boolean(errors.endDate)}
-                errorMessage={errors.endDate?.message}
-              />
-            )}
-          />
-          <Controller
-            name="durationMinutes"
-            control={control}
-            render={({ field }) => (
-              <Input
-                type="number"
-                label="Default Duration (mins)"
-                variant="bordered"
-                value={String(field.value ?? "")}
-                onValueChange={(v) => field.onChange(v)}
-                isInvalid={Boolean(errors.durationMinutes)}
-                errorMessage={errors.durationMinutes?.message}
-              />
-            )}
-          />
-        </div>
-
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4">
-          <div className="flex items-center justify-between">
-            <p className="font-heading text-sm font-semibold text-slate-900">
-              Exam Subjects &amp; Marks
-            </p>
-            <Button
-              size="sm"
-              variant="flat"
-              color="primary"
-              startContent={<Plus className="h-3.5 w-3.5" />}
-              onPress={() =>
-                append({
-                  subject: cohortSubjects[0]?._id ?? "",
-                  totalMarks: 100,
-                  passMarks: 40,
-                  durationMinutes: watchedDuration,
-                  examDate: "",
-                })
-              }
+        <ModalContent className="max-h-[90vh]">
+          {(onClose) => (
+            <form
+              onSubmit={handleSubmit(onValidSubmit, onInvalidSubmit)}
+              className="flex max-h-[90vh] flex-col overflow-hidden"
+              noValidate
             >
-              Add Subject
-            </Button>
-          </div>
+              <ModalHeader className="flex flex-col gap-1 border-b border-slate-100">
+                <h2 className="font-heading text-lg font-semibold text-slate-900">
+                  {editing ? "Update Examination" : "Schedule Examination"}
+                </h2>
+                <p className="text-xs font-normal text-slate-500">
+                  Configure exam dates, duration, cohort, and per-subject marks.
+                </p>
+              </ModalHeader>
 
-          {fields.map((row, idx) => (
-            <div
-              key={row.id}
-              className="grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-12"
-            >
-              <div className="sm:col-span-4">
-                <Controller
-                  name={`subjects.${idx}.subject`}
-                  control={control}
-                  render={({ field }) => (
-                    <Select
-                      label="Subject"
+              <ModalBody className="space-y-3.5 overflow-y-auto py-4">
+                {formError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700"
+                  >
+                    {formError}
+                  </div>
+                )}
+
+                <FormGrid className="gap-3">
+                  <Controller
+                    name="title"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        label="Exam Title"
+                        placeholder="4th Semester Final Examination"
+                        variant="bordered"
+                        size="sm"
+                        isInvalid={Boolean(errors.title)}
+                        errorMessage={errors.title?.message}
+                      />
+                    )}
+                  />
+                  <Controller
+                    name="examType"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Exam Type"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : ["final"]}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "final");
+                        }}
+                      >
+                        {EXAM_TYPE_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} textValue={opt.label}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                </FormGrid>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Controller
+                    name="department"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Department"
+                        placeholder="Select department"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                        isInvalid={Boolean(errors.department)}
+                        errorMessage={errors.department?.message}
+                      >
+                        {activeDepartments.map((d) => (
+                          <SelectItem
+                            key={d._id}
+                            textValue={`${d.code} — ${d.name}`}
+                          >
+                            {d.code} — {d.name}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                  <Controller
+                    name="academicSession"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Session"
+                        placeholder="Select session"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={field.value ? [field.value] : []}
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? String(first) : "");
+                        }}
+                        isInvalid={Boolean(errors.academicSession)}
+                        errorMessage={errors.academicSession?.message}
+                      >
+                        {activeSessions.map((s) => (
+                          <SelectItem key={s._id} textValue={s.name}>
+                            {s.name}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                  <Controller
+                    name="semester"
+                    control={control}
+                    render={({ field }) => (
+                      <Select
+                        className="min-w-0"
+                        label="Semester"
+                        variant="bordered"
+                        size="sm"
+                        selectedKeys={
+                          field.value !== undefined && field.value !== null
+                            ? [String(field.value)]
+                            : ["1"]
+                        }
+                        onSelectionChange={(keys) => {
+                          const first = Array.from(keys)[0];
+                          field.onChange(first ? Number(first) : 1);
+                        }}
+                      >
+                        {SEMESTER_8_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} textValue={opt.label}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </Select>
+                    )}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <Controller
+                    name="startDate"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        type="date"
+                        label="Start Date"
+                        variant="bordered"
+                        size="sm"
+                        isInvalid={Boolean(errors.startDate)}
+                        errorMessage={errors.startDate?.message}
+                      />
+                    )}
+                  />
+                  <Controller
+                    name="endDate"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        {...field}
+                        className="min-w-0"
+                        type="date"
+                        label="End Date"
+                        variant="bordered"
+                        size="sm"
+                        isInvalid={Boolean(errors.endDate)}
+                        errorMessage={errors.endDate?.message}
+                      />
+                    )}
+                  />
+                  <Controller
+                    name="durationMinutes"
+                    control={control}
+                    render={({ field }) => (
+                      <Input
+                        className="min-w-0"
+                        type="number"
+                        label="Default Duration (mins)"
+                        variant="bordered"
+                        size="sm"
+                        value={String(field.value ?? "")}
+                        onValueChange={(v) => field.onChange(v)}
+                        isInvalid={Boolean(errors.durationMinutes)}
+                        errorMessage={errors.durationMinutes?.message}
+                      />
+                    )}
+                  />
+                </div>
+
+                <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                  <div className="flex items-center justify-between">
+                    <p className="font-heading text-sm font-semibold text-slate-900">
+                      Exam Subjects &amp; Marks
+                    </p>
+                    <Button
+                      type="button"
                       size="sm"
-                      variant="bordered"
-                      selectedKeys={field.value ? [field.value] : []}
-                      onSelectionChange={(keys) => {
-                        const first = Array.from(keys)[0];
-                        field.onChange(first ? String(first) : "");
-                      }}
-                      isInvalid={Boolean(errors.subjects?.[idx]?.subject)}
+                      variant="flat"
+                      color="primary"
+                      startContent={<Plus className="h-3.5 w-3.5" />}
+                      onPress={() =>
+                        append({
+                          subject: cohortSubjects[0]?._id ?? "",
+                          totalMarks: 100,
+                          passMarks: 40,
+                          durationMinutes: watchedDuration,
+                          examDate: "",
+                        })
+                      }
                     >
-                      {cohortSubjects.map((s) => (
-                        <SelectItem key={s._id}>
-                          {s.code} — {s.name}
-                        </SelectItem>
-                      ))}
-                    </Select>
-                  )}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <Controller
-                  name={`subjects.${idx}.totalMarks`}
-                  control={control}
-                  render={({ field }) => (
-                    <Input
-                      type="number"
-                      size="sm"
-                      label="Total"
-                      variant="bordered"
-                      value={String(field.value ?? "")}
-                      onValueChange={(v) => field.onChange(v)}
-                      isInvalid={Boolean(errors.subjects?.[idx]?.totalMarks)}
-                    />
-                  )}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <Controller
-                  name={`subjects.${idx}.passMarks`}
-                  control={control}
-                  render={({ field }) => (
-                    <Input
-                      type="number"
-                      size="sm"
-                      label="Pass"
-                      variant="bordered"
-                      value={String(field.value ?? "")}
-                      onValueChange={(v) => field.onChange(v)}
-                      isInvalid={Boolean(errors.subjects?.[idx]?.passMarks)}
-                    />
-                  )}
-                />
-              </div>
-              <div className="sm:col-span-3">
-                <Controller
-                  name={`subjects.${idx}.examDate`}
-                  control={control}
-                  render={({ field }) => (
-                    <Input
-                      {...field}
-                      type="date"
-                      size="sm"
-                      label="Date"
-                      variant="bordered"
-                    />
-                  )}
-                />
-              </div>
-              <div className="flex items-center justify-end sm:col-span-1">
+                      Add Subject
+                    </Button>
+                  </div>
+
+                  {fields.map((row, idx) => (
+                    <div
+                      key={row.id}
+                      className="grid grid-cols-1 gap-2.5 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-12"
+                    >
+                      <div className="sm:col-span-4">
+                        <Controller
+                          name={`subjects.${idx}.subject`}
+                          control={control}
+                          render={({ field }) => (
+                            <Select
+                              className="min-w-0"
+                              label="Subject"
+                              placeholder={
+                                cohortSubjects.length === 0
+                                  ? "No subjects for cohort"
+                                  : "Select subject"
+                              }
+                              size="sm"
+                              variant="bordered"
+                              selectedKeys={field.value ? [field.value] : []}
+                              onSelectionChange={(keys) => {
+                                const first = Array.from(keys)[0];
+                                field.onChange(first ? String(first) : "");
+                              }}
+                              isInvalid={Boolean(errors.subjects?.[idx]?.subject)}
+                            >
+                              {cohortSubjects.map((s) => (
+                                <SelectItem
+                                  key={s._id}
+                                  textValue={`${s.code} — ${s.name}`}
+                                >
+                                  {s.code} — {s.name}
+                                </SelectItem>
+                              ))}
+                            </Select>
+                          )}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Controller
+                          name={`subjects.${idx}.totalMarks`}
+                          control={control}
+                          render={({ field }) => (
+                            <Input
+                              className="min-w-0"
+                              type="number"
+                              size="sm"
+                              label="Total"
+                              variant="bordered"
+                              value={String(field.value ?? "")}
+                              onValueChange={(v) => field.onChange(v)}
+                              isInvalid={Boolean(
+                                errors.subjects?.[idx]?.totalMarks
+                              )}
+                            />
+                          )}
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <Controller
+                          name={`subjects.${idx}.passMarks`}
+                          control={control}
+                          render={({ field }) => (
+                            <Input
+                              className="min-w-0"
+                              type="number"
+                              size="sm"
+                              label="Pass"
+                              variant="bordered"
+                              value={String(field.value ?? "")}
+                              onValueChange={(v) => field.onChange(v)}
+                              isInvalid={Boolean(
+                                errors.subjects?.[idx]?.passMarks
+                              )}
+                            />
+                          )}
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <Controller
+                          name={`subjects.${idx}.examDate`}
+                          control={control}
+                          render={({ field }) => (
+                            <Input
+                              {...field}
+                              className="min-w-0"
+                              type="date"
+                              size="sm"
+                              label="Date"
+                              variant="bordered"
+                            />
+                          )}
+                        />
+                      </div>
+                      <div className="flex items-center justify-end sm:col-span-1">
+                        <Button
+                          type="button"
+                          isIconOnly
+                          size="sm"
+                          color="danger"
+                          variant="light"
+                          isDisabled={fields.length <= 1}
+                          aria-label="Remove subject"
+                          onPress={() => remove(idx)}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </ModalBody>
+
+              <ModalFooter className="border-t border-slate-100 bg-white">
                 <Button
-                  isIconOnly
-                  size="sm"
-                  color="danger"
-                  variant="light"
-                  isDisabled={fields.length <= 1}
-                  aria-label="Remove subject"
-                  onPress={() => remove(idx)}
+                  type="button"
+                  variant="flat"
+                  onPress={onClose}
+                  isDisabled={saveMutation.isPending}
                 >
-                  <Trash2 className="h-4 w-4" />
+                  Cancel
                 </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </FormModal>
+                <Button
+                  type="submit"
+                  color="primary"
+                  isLoading={saveMutation.isPending}
+                >
+                  {editing ? "Update Exam" : "Create Exam"}
+                </Button>
+              </ModalFooter>
+            </form>
+          )}
+        </ModalContent>
+      </Modal>
 
       <ConfirmDialog
         isOpen={Boolean(statusTarget)}

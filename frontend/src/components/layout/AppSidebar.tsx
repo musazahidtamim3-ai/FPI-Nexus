@@ -40,7 +40,7 @@ function SidebarContent({
   };
 
   return (
-    <div className="flex h-full flex-col bg-white">
+    <div className={`flex h-full flex-col ${role === "admin" ? "bg-linear-to-l from-blue-500 to-blue-500" : role === "teacher" ? "bg-linear-to-l from-teal-400 to-teal-500" : "bg-linear-to-l from-purple-400 to-purple-500"}`}>
       <div className="border-b border-slate-200/80 px-5 py-4">
         <Link
           href={rootPath}
@@ -48,15 +48,15 @@ function SidebarContent({
           className="flex items-center gap-3"
         >
           <div
-            className={`flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br ${theme.brandGradientClasses} text-white shadow-xs`}
+            className={`flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br bg-white ${role==="admin"? "text-blue-700" : role==="teacher"? "text-teal-700" : "text-violet-700"} shadow-xs`}
           >
             <GraduationCap className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <p className="font-heading truncate text-base font-bold tracking-tight text-slate-900">
+            <p className="font-heading truncate text-base font-bold tracking-tight text-white">
               FPI NEXUS
             </p>
-            <p className="truncate text-[11px] font-medium text-slate-500">
+            <p className="truncate text-[11px] font-medium text-white/80">
               Feni Govt. Polytechnic
             </p>
           </div>
@@ -67,7 +67,7 @@ function SidebarContent({
         aria-label={`${theme.shortLabel} navigation`}
         className="flex-1 space-y-1 overflow-y-auto px-3 py-4"
       >
-        <p className="px-3 pb-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+        <p className="px-3 pb-1.5 text-[11px] font-semibold tracking-wider text-white uppercase">
           {theme.label}
         </p>
         {items.map((item) => {
@@ -80,7 +80,7 @@ function SidebarContent({
               className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 text-sm transition-colors ${
                 active
                   ? theme.navActiveClasses
-                  : "border-transparent text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  : `text-white hover:bg-slate-50 ${role === "admin" ? " hover:bg-blue-50/80 hover:text-blue-600" : role === "teacher" ? " hover:bg-teal-50/80 hover:text-teal-600" : " hover:bg-violet-50/80 hover:text-violet-600"} border-transparent`
               }`}
             >
               <NavIcon
